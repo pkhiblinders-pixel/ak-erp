@@ -6,5 +6,5 @@ window.AKERP_CONFIG = {
   tenantId: "1e8ff736-d0ed-4090-b33e-b9c1bec360d4",
   siteUrl: "https://bhaaje.sharepoint.com/sites/Ak'sERP",
   // Optional: emails that always get the management view, even if they aren't site owners.
-  admins: []
+  admins: ["akhil@bhaaje.com"]
 };
