@@ -5,6 +5,7 @@
  *   ErpData     shared data: projects, staff (without HR fields), register, check-ins, leave
  *   ErpHR       PAN, Aadhaar, bank, DOB, parents, salary. Only the site's Owners group can open it.
  *   ErpPrivate  onboarding forms and name links. Members see and edit only their own; owners see all.
+ *   ErpDocs     a document library: each employee's files in a folder of their own (p<id>). Owners only.
  * Each document is one list item: Title holds its path ("reg/p4"), Payload holds JSON.
  */
 (function () {
@@ -156,15 +157,74 @@
   }
 
   // HR details must never sit in a list that members can read: give it its own permissions (owners only)
-  async function lockHR(isNew) {
-    var b = await post(lurl(LISTS.hr, "/breakroleinheritance(copyRoleAssignments=false,clearSubscopes=true)"));
+  async function lockHR(isNew, listName) {
+    var L = listName || LISTS.hr;
+    var b = await post(lurl(L, "/breakroleinheritance(copyRoleAssignments=false,clearSubscopes=true)"));
     if (!b.ok) {
-      if (isNew) await post(lurl(LISTS.hr), undefined, { "X-HTTP-Method": "DELETE", "IF-MATCH": "*" }).catch(function () {});
-      var e = new Error("Couldn't lock the ErpHR list to owners (" + b.status + ")."); e.perm = true; throw e;
+      if (isNew) await post(lurl(L), undefined, { "X-HTTP-Method": "DELETE", "IF-MATCH": "*" }).catch(function () {});
+      var e = new Error("Couldn't lock the " + L + " list to owners (" + b.status + ")."); e.perm = true; throw e;
     }
     var g = await get(WEB + "/_api/web/associatedownergroup?$select=Id");
-    if (g.ok) { var gid = (await g.json()).Id; await post(lurl(LISTS.hr, "/roleassignments/addroleassignment(principalid=" + gid + ",roledefid=" + FULL_CONTROL + ")")); }
+    if (g.ok) { var gid = (await g.json()).Id; await post(lurl(L, "/roleassignments/addroleassignment(principalid=" + gid + ",roledefid=" + FULL_CONTROL + ")")); }
   }
+
+  /* ---------- employee documents: a document library, one folder per employee, owners only ---------- */
+  var DOCLIB = "ErpDocs", docRoot = null;
+  function q(s) { return encodeURIComponent(String(s).replace(/'/g, "''")); }
+  function cleanName(n) { return String(n || "file").replace(/["*:<>?\/|#%~&{}]/g, " ").replace(/\s+/g, " ").replace(/^[\s.]+|[\s.]+$/g, "").slice(0, 120) || "file"; }
+  async function ensureLib() {
+    await connected;
+    if (docRoot) return docRoot;
+    if (!S.isAdmin) { var x = new Error("Only site owners can open employee documents."); x.code = "denied"; throw x; }
+    var r = await get(lurl(DOCLIB, "?$select=Id,HasUniqueRoleAssignments&$expand=RootFolder"));
+    if (r.status === 404) {
+      var c = await post(WEB + "/_api/web/lists", { __metadata: { type: "SP.List" }, Title: DOCLIB, BaseTemplate: 101, NoCrawl: true, Description: "Ak's ERP employee documents. Managed by the Ak's ERP app." });
+      if (!c.ok) { var e = new Error("SharePoint refused to create the " + DOCLIB + " library (" + c.status + ")."); e.code = "denied"; throw e; }
+      await lockHR(true, DOCLIB);
+      r = await get(lurl(DOCLIB, "?$select=Id,HasUniqueRoleAssignments&$expand=RootFolder"));
+    }
+    if (!r.ok) throw new Error("Couldn't open the documents library (" + r.status + ").");
+    var j = await r.json();
+    if (j.HasUniqueRoleAssignments === false) await lockHR(false, DOCLIB);
+    docRoot = (j.RootFolder && j.RootFolder.ServerRelativeUrl) || "";
+    return docRoot;
+  }
+  function folderOf(pid) { return docRoot + "/p" + String(pid).replace(/[^\w-]/g, ""); }
+  async function listDocs(pid) {
+    await ensureLib();
+    var r = await get(WEB + "/_api/web/GetFolderByServerRelativePath(decodedurl='" + q(folderOf(pid)) + "')/Files?$select=Name,ServerRelativeUrl,Length,TimeCreated,TimeLastModified,Author/Title&$expand=Author");
+    if (r.status === 404) return [];
+    if (!r.ok) throw new Error("Couldn't list documents (" + r.status + ").");
+    var j = await r.json();
+    return (j.value || []).map(function (f) { return { name: f.Name, path: f.ServerRelativeUrl, size: +f.Length || 0, created: f.TimeCreated, modified: f.TimeLastModified, by: f.Author && f.Author.Title || "" }; })
+      .sort(function (a, b) { return String(b.created).localeCompare(String(a.created)); });
+  }
+  async function uploadDoc(pid, file, label) {
+    await ensureLib();
+    var folder = folderOf(pid);
+    await post(WEB + "/_api/web/folders/AddUsingPath(decodedurl='" + q(folder) + "',overwrite=false)").catch(function () {});
+    var base = cleanName(file.name), dot = base.lastIndexOf("."), stem = dot > 0 ? base.slice(0, dot) : base, ext = dot > 0 ? base.slice(dot) : "";
+    if (label) stem = cleanName(label) + " - " + stem;
+    var buf = await file.arrayBuffer();
+    for (var n = 1; n < 50; n++) {
+      var name = stem + (n > 1 ? " (" + n + ")" : "") + ext;
+      var r = await call("POST", WEB + "/_api/web/GetFolderByServerRelativePath(decodedurl='" + q(folder) + "')/Files/AddUsingPath(decodedurl='" + q(name) + "',overwrite=false)", { Accept: "application/json;odata=nometadata" }, buf);
+      if (r.ok) return name;
+      var t = ""; try { t = await r.text(); } catch (e) {}
+      if (!(r.status === 400 || r.status === 409 || r.status === 500) || !/exist/i.test(t)) throw new Error("Upload failed (" + r.status + ").");
+    }
+    throw new Error("Too many files with that name.");
+  }
+  async function fetchDoc(path) {
+    var r = await get(WEB + "/_api/web/GetFileByServerRelativePath(decodedurl='" + q(path) + "')/$value");
+    if (!r.ok) throw new Error("Couldn't open the file (" + r.status + ").");
+    return r.blob();
+  }
+  async function removeDoc(path) {
+    var r = await post(WEB + "/_api/web/GetFileByServerRelativePath(decodedurl='" + q(path) + "')/recycle()");
+    if (!r.ok) throw new Error("Couldn't delete the file (" + r.status + ").");
+  }
+  window.AKERP_FILES = { list: listDocs, upload: uploadDoc, fetch: fetchDoc, remove: removeDoc, webUrl: function (path) { return ORIGIN + path; } };
 
   async function readList(list) {
     if (S.missing[list]) { S.loaded[list] = true; return; }
