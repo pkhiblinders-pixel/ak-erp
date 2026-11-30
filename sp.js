@@ -29,7 +29,7 @@
     var T = {
       loading: ["Signing you in", "Checking your Microsoft 365 account.", ""],
       signin: ["Sign in to Ak's ERP", "Use your work Microsoft 365 account.", '<button type="button" class="eg-btn" id="eg-signin">Sign in with Microsoft</button>'],
-      setup: ["Ak's ERP isn't connected yet", "config.js is missing: <b>" + esc(missing.join(", ")) + "</b>. Fill it in on GitHub, wait a minute, then reload.", '<button type="button" class="eg-btn" id="eg-reload">Reload</button>'],
+      setup: ["Ak's ERP isn't connected yet", (detail || ("config.js is missing: <b>" + esc(missing.join(", ")) + "</b>.")) + " Fix it on GitHub, wait a minute or two, then reload.", '<button type="button" class="eg-btn" id="eg-reload">Reload</button>'],
       denied: ["No access to the ERP site", "You're signed in as <b>" + esc(detail || "") + "</b>, but the SharePoint site refused access. Ask management to add you to the site, then reload.", '<button type="button" class="eg-btn" id="eg-reload">Reload</button><button type="button" class="eg-btn ghost" id="eg-out">Use another account</button>'],
       perm: ["One more permission needed", "You're an owner of the ERP site, but the app's sign-in is only allowed to edit list items. Setting up the ERP lists needs more. In <b>Entra ID \u203a App registrations \u203a (this app) \u203a API permissions</b>, add <b>SharePoint \u203a Delegated \u203a AllSites.FullControl</b> and choose <b>Grant admin consent</b>. Then sign out and sign in again here." + (detail ? '<br><span style="opacity:.7;font-size:13px">' + esc(detail) + '</span>' : ""), '<button type="button" class="eg-btn" id="eg-out">Sign out and sign in again</button>'],
       error: ["Couldn't connect", esc(detail || "Something went wrong reaching SharePoint.") + " Check your connection and reload.", '<button type="button" class="eg-btn" id="eg-reload">Reload</button><button type="button" class="eg-btn ghost" id="eg-out">Sign out</button>']
@@ -39,13 +39,34 @@
     var r = gateEl.querySelector("#eg-reload"); if (r) r.onclick = function () { location.reload(); };
     var o = gateEl.querySelector("#eg-out"); if (o) o.onclick = signOut;
   }
+  // Read config.js straight from the web and say exactly what is wrong with it
+  async function probeConfig() {
+    var msg;
+    try {
+      var r = await fetch("config.js?t=" + Date.now(), { cache: "no-store" });
+      if (r.status === 404) msg = "There is no <b>config.js</b> next to index.html on GitHub. Upload config.js to the same folder as index.html.";
+      else if (!r.ok) msg = "config.js could not be read (" + r.status + ").";
+      else {
+        var txt = await r.text(), syntax = "";
+        try { new Function(txt); } catch (e) { syntax = e.message; }
+        var val = function (k) { var m = txt.match(new RegExp(k + "\\s*:\\s*[\"']([^\"']*)[\"']", "i")); return m ? m[1].trim() : ""; };
+        var got = { clientId: val("clientId"), tenantId: val("tenantId"), siteUrl: val("siteUrl") };
+        var empty = Object.keys(got).filter(function (k) { return bad(got[k]); });
+        if (syntax) msg = "config.js has a typo: <b>" + esc(syntax) + "</b>. Check that each value is in \"quotes\" and each line ends with a comma except the last.";
+        else if (!/AKERP_CONFIG/.test(txt)) msg = "config.js on GitHub isn't the Ak's ERP one (it doesn't contain <b>window.AKERP_CONFIG</b>). It may be AK Planner's. Use the template from config.example.js.";
+        else if (empty.length) msg = "config.js on GitHub still has the example text in: <b>" + esc(empty.join(", ")) + "</b>. It was probably replaced by the blank copy from the zip. Fill those in again and commit.";
+        else msg = "config.js on GitHub is filled in correctly (site " + esc(got.siteUrl) + "), but this browser is still using an old copy. Wait a minute, then reload. If it persists, clear this site's data in the browser.";
+      }
+    } catch (e) { msg = "config.js could not be downloaded (" + esc(e.message || e) + ")."; }
+    if (gateEl) gate("setup", msg);
+  }
   function ungate() { document.documentElement.classList.remove("erplock"); if (gateEl) { gateEl.remove(); gateEl = null; } }
   function signIn() { pca.loginRedirect({ scopes: [SCOPE], prompt: "select_account" }); }
   function signOut() { if (pca) pca.logoutRedirect({ account: account || undefined }); else location.reload(); }
   window.AKERP_SIGNOUT = signOut;
 
   var signedIn = (async function () {
-    if (missing.length) { gate("setup"); return new Promise(function () {}); }
+    if (missing.length) { gate("setup"); probeConfig(); return new Promise(function () {}); }
     if (!window.msal) { gate("error", "The sign-in library (msal-browser.min.js) did not load."); return new Promise(function () {}); }
     gate("loading");
     pca = new msal.PublicClientApplication({

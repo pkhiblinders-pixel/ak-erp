@@ -88,6 +88,13 @@ nav{display:flex;flex-direction:column;gap:1px}
 nav button{display:flex;align-items:center;gap:11px;width:100%;padding:8px 10px;border:0;border-radius:9px;background:none;cursor:pointer;color:var(--ink-2);font-weight:500;text-align:left}
 nav button svg{opacity:.75}
 #nav2{margin-top:auto}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;border:1px solid var(--stroke-2);font-size:12.5px;color:var(--ink-2);cursor:pointer;user-select:none;white-space:nowrap}
+.chip input{position:absolute;opacity:0;pointer-events:none}
+.chip.on{background:var(--accent-soft);color:var(--accent);border-color:transparent}
+.chip:focus-within{outline:2px solid var(--accent);outline-offset:1px}
+ol.steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;line-height:1.5}
+.note.pane .btn{margin-left:auto}
 nav button:hover{background:var(--glass-2);color:var(--ink)}
 nav button[aria-current="page"]{background:var(--glass-3);color:var(--ink)}
 nav button[aria-current="page"] svg{color:var(--accent);opacity:1}
@@ -285,7 +292,7 @@ html.erplock body>*:not(#erpgate){visibility:hidden}
     <div class="brand"><div class="mark" id="mark"></div><div><b>Ak&#39;s ERP</b><small>CONSTRUCTION OS</small></div></div>
     <div class="navlabel">WORKSPACE</div>
     <nav id="nav" aria-label="Workspace"></nav>
-    <nav id="nav2" aria-label="Account" hidden><button id="signout" data-act="signout"><span>Sign out</span></button></nav>
+    <nav id="nav2" aria-label="Account" hidden><button id="install" data-act="install" hidden><span>Install app</span></button><button id="signout" data-act="signout"><span>Sign out</span></button></nav>
   </aside>
   <div id="scrim" data-act="menu"></div>
   <div class="col" id="col">
@@ -355,6 +362,7 @@ onboarding:[
  {id:1,d:obSeedD({first:"Sneha",last:"Iyer",full:"Sneha Iyer",email:"sneha.iyer@example.com",designation:"Quantity surveyor",joining:"2026-11-24",father:"Ramesh Iyer",mother:"Meena Iyer",aadhaar:"432143214321",pan:"",dPan:null,ifsc:"HDFC1234",bank:"HDFC Bank",emName:"Ramesh Iyer"}),flags:[],completed:false,submitted:"2026-11-14",owner:null},
  {id:2,d:obSeedD({}),flags:[],completed:false,submitted:"2026-11-15",owner:null},
  {id:3,d:obSeedD({first:"Ravi",last:"Kumar",full:"Ravi Kumar",email:"ravi.k@example.com",designation:"Site technician",joining:"2025-06-02",father:"Mohan Kumar",mother:"Sita Kumar",aadhaar:"567856785678",pan:"PQRSX5678K",emName:"Mohan Kumar"}),flags:["dPhoto"],completed:true,personId:1,submitted:"2025-05-28",owner:null}],
+access:{designations:[{name:"Management",base:"mgmt",scope:"all",views:["projects","attendance","leave","financials","commercial","lineup","quote","field","controls","onboarding","workforce"]},{name:"Project Manager",base:"pm",scope:"assigned",views:["projects","attendance","leave","commercial","field","controls","workforce"]},{name:"Site Engineer",base:"emp",scope:"assigned",views:["attendance","leave","field","onboarding"]}],fallback:{name:"Other staff",base:"emp",scope:"assigned",views:["attendance","leave","field","onboarding"]}},
 quote:{client:"",trades:[{role:"General labour",workers:10,rate:900,days:26}],margin:10,tax:18,valid:30,terms:"Rates exclude accommodation, transport and other agreed costs."}
 };}
 var D;
@@ -366,7 +374,7 @@ var TODAY=(function(){var d=new Date();return d.getFullYear()+"-"+("0"+(d.getMon
 var ui={view:"overview",role:"mgmt",tab:{},f:{},q:{},ob:null,draft:null,geo:null};
 try{var r0=localStorage.getItem(KEY+":role");if(r0)ui.role=r0;}catch(e){}
 var ME={mgmt:{name:"Office admin",label:"Management"},pm:{name:"Project manager",label:"Project manager"},emp:{name:"Employee preview",label:"Employee"}};
-var NAV=[["overview","Overview","grid"],["projects","Projects","building"],["attendance","Attendance","users"],["leave","Leave requests","calendar"],["financials","Financials","wallet"],["commercial","Commercial control","table"],["lineup","Project lineup","brief"],["quote","Manpower quote","calc"],["field","Field operations","helmet"],["controls","Project controls","layers"],["onboarding","Onboarding","clip"],["workforce","Employees","id"]];
+var NAV=[["overview","Overview","grid"],["projects","Projects","building"],["attendance","Attendance","users"],["leave","Leave requests","calendar"],["financials","Financials","wallet"],["commercial","Commercial control","table"],["lineup","Project lineup","brief"],["quote","Manpower quote","calc"],["field","Field operations","helmet"],["controls","Project controls","layers"],["onboarding","Onboarding","clip"],["workforce","Employees","id"],["access","Access","check"]];
 var ALLOW={mgmt:null,pm:["overview","projects","attendance","leave","commercial","field","controls","workforce"],emp:["overview","attendance","leave","field","onboarding"]};
 
 /* ---------- helpers ---------- */
@@ -376,8 +384,8 @@ function num(n){return (Number(n)||0).toLocaleString("en-IN");}
 var MON=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 function fd(s){if(!s)return "—";var p=String(s).split("-");return (+p[2])+" "+MON[p[1]-1]+" "+p[0];}
 function nid(a){return a.reduce(function(m,x){return Math.max(m,x.id);},0)+1;}
-function me(){return ME[ui.role];}
-function projs(){var n=me().name;if(ui.role!=="emp")return D.projects;var pp=D.people.find(function(x){return x.name===n;});return D.projects.filter(function(p){return pp&&p.site===pp.site;});}
+function me(){var p=typeof curPerson==="function"?curPerson():null;if(p){var a=accessFor(p);return {name:p.name,label:a.name};}return ME[ui.role];}
+function projs(){var cp=curPerson();if(cp){if(accessFor(cp).scope==="all")return D.projects;return checkSites(cp);}var n=me().name;if(ui.role!=="emp")return D.projects;var pp=D.people.find(function(x){return x.name===n;});return D.projects.filter(function(p){return pp&&p.site===pp.site;});}
 function pmeta(p){return [p.type,p.team+" employees",p.lat!=null?"Check-in radius "+p.radius+" m":"Location not set"].filter(Boolean).join(" · ");}
 function pids(){return projs().map(function(p){return p.id;});}
 function pname(id){var p=D.projects.find(function(x){return x.id==id;});return p?p.name:"—";}
@@ -610,7 +618,7 @@ V.attendance=function(){
  '<div>'+tabs("att",[["today","Today"],["register","Monthly register"],["sites","Sites"],["compoff","Comp-offs"]])+'</div>'+body;
 };
 function myCheckin(greet){
- var n=me().name,p=D.people.find(function(x){return x.name===n;}),s=p?siteOf(p.site):null,x=p?todayStatus(p):null,g=ui.geo||{};
+ var n=me().name,p=D.people.find(function(x){return x.name===n;}),cs=p?checkSites(p):[],s=cs.filter(hasLoc)[0]||cs[0]||null,x=p?todayStatus(p):null,g=ui.geo||{};
  var ym=TODAY.slice(0,7),days=monthDays(ym).filter(function(d){return d<=TODAY;});
  var hist=p?D.checkins.filter(function(c){return c.pid===p.id;}).slice(-6).reverse():[];
  var action;
@@ -623,12 +631,12 @@ function myCheckin(greet){
    '<div class="pane" style="padding:12px;display:flex;flex-direction:column;gap:8px"><span class="sub">This preview cannot read your phone’s location. To try the flow, simulate where you are:</span><div class="tools"><button class="btn sm" data-act="geo-sim" data-v="at" id="sim-at">At the site</button><button class="btn sm" data-act="geo-sim" data-v="far" id="sim-far">2 km away</button></div></div>':'')+
   (g.msg?'<div class="note pane">'+ic(g.ok?"check":"alert",16)+'<span>'+esc(g.msg)+'</span></div>':'');}
  return head("Attendance",greet?"Good morning, "+esc(n.split(" ")[0])+".":"Check in","Check-in works only when you are at your site with location on.","")+
- '<div class="kpis">'+kpi("Your site",s?esc(s.name):"—",s&&hasLoc(s)?"Within "+s.radius+" m":"Location not set")+kpi("Today",x?(x.i?"In at "+x.i.time:x.k?CODES[x.k][1]:"Not checked in"):"—",fd(TODAY))+kpi("Present this month",p?presentDays(p.id,days):0,"Days so far")+'</div>'+
- '<div class="cols">'+panel("Today’s check-in",s?esc(s.name):"","",action)+
+ '<div class="kpis">'+kpi(cs.length>1?"Your sites":"Your site",cs.length?esc(cs.map(function(c){return c.name;}).join(", ")):"—",s&&hasLoc(s)?"Within "+s.radius+" m of "+(cs.length>1?"any of them":"the site"):"Location not set")+kpi("Today",x?(x.i?"In at "+x.i.time:x.k?CODES[x.k][1]:"Not checked in"):"—",fd(TODAY))+kpi("Present this month",p?presentDays(p.id,days):0,"Days so far")+'</div>'+
+ '<div class="cols">'+panel("Today’s check-in",cs.length>1?"Checks you in at whichever of your sites you are at":s?esc(s.name):"","",action)+
  panel("Recent check-ins","","",tbl([["Date"],["Type"],["Time"],["Result"]],hist.map(function(c){return [fd(c.date),c.type==="in"?"Check in":"Check out",c.time,c.ok?'<span class="pill">Inside · '+fmtDist(c.dist)+'</span>'+(c.sim?' <span class="pill amber">Simulated</span>':''):'<span class="pill coral">Refused</span> <span class="sub">'+esc(c.reason)+'</span>'];}),"No check-ins yet."))+'</div>';
 }
 function doCheck(type,pos,sim){
- var n=me().name,p=D.people.find(function(x){return x.name===n;}),s=siteOf(p.site),now=new Date(),t=pad2(now.getHours())+":"+pad2(now.getMinutes());
+ var n=me().name,p=D.people.find(function(x){return x.name===n;}),s=nearestSite(p,pos),now=new Date(),t=pad2(now.getHours())+":"+pad2(now.getMinutes());
  var rec={id:uniqId(),pid:p.id,site:s.name,date:TODAY,time:t,type:type,lat:pos.lat,lng:pos.lng,acc:pos.acc,sim:!!sim,ok:false};
  var d=distM(s.lat,s.lng,pos.lat,pos.lng);rec.dist=d;
  if(pos.acc>100){rec.reason="Location too imprecise (±"+Math.round(pos.acc)+" m)";ui.geo={msg:"Your location is only accurate to ±"+Math.round(pos.acc)+" m. Step outside or wait a moment, then try again.",ok:false};}
@@ -645,7 +653,7 @@ var ATTA={
  "site-here":function(d){var s=D.projects.find(function(x){return x.id==d.id;});toast("Finding your location…");locate(function(r){if(r.err){toast(r.err+" Paste a Google Maps link instead.");return;}if(r.acc>50){toast("Location is only accurate to ±"+Math.round(r.acc)+" m. Try again outdoors.");return;}s.lat=r.lat;s.lng=r.lng;save();render();toast("Location saved for "+s.name);});},
  "geo-in":function(){ui.geo={busy:1};ui.geoType="in";render();locate(function(r){if(r.err){ui.geo={err:r.err};render();return;}doCheck("in",r,false);});},
  "geo-out":function(){ui.geo={busy:1};ui.geoType="out";render();locate(function(r){if(r.err){ui.geo={err:r.err};render();return;}doCheck("out",r,false);});},
- "geo-sim":function(d){var p=D.people.find(function(x){return x.name===me().name;}),s=siteOf(p.site);var pos=d.v==="at"?{lat:s.lat+0.0002,lng:s.lng+0.0001,acc:12}:{lat:s.lat+0.018,lng:s.lng,acc:15};doCheck(ui.geoType||"in",pos,true);},
+ "geo-sim":function(d){var p=D.people.find(function(x){return x.name===me().name;}),s=checkSites(p).filter(hasLoc)[0];var pos=d.v==="at"?{lat:s.lat+0.0002,lng:s.lng+0.0001,acc:12}:{lat:s.lat+0.018,lng:s.lng,acc:15};doCheck(ui.geoType||"in",pos,true);},
  "new-compoff":function(){form("Add comp-off","",[{k:"pid",l:"Employee",type:"select",options:staffIn().map(function(p){return [p.id,p.name];})},{k:"date",l:"Date worked",type:"date",v:TODAY},{k:"remarks",l:"Remarks",wide:1,opt:1}],function(v){var p=person(v.pid);D.compoffs.push({pid:+v.pid,date:v.date,site:p.site,remarks:v.remarks});toast("Comp-off added");});}
 };
 function seed(){var s=seed0(),R={"sites":["Sri Gayatri Devlopers ICON","Myra","APR'S Praveen SERENE","AMR Legacy","Site Office"],"people":[],"reg":{},"hol":{"2026-10-20":"Dusshera"},"comp":[]};
@@ -736,9 +744,9 @@ function detailsPanel(p){var mg=ui.role==="mgmt",iss={},rv=ui.reveal===p.id;prof
   '<div class="dgrid">'+keys.map(function(k){var v=p[k];if(k==="salary")v=+v?inr(v):"";else if(k==="joining"||k==="dob")v=v?fd(v):"";else if(k==="aadhaar"&&v&&!rv)v=maskA(v);else if(k==="account"&&v&&!rv)v=maskAcc(v);
    return '<div><span>'+lab[k]+'</span>'+(v?'<b>'+esc(v)+'</b>':'<b class="issue">Missing</b>')+(v&&iss[k]?'<em class="issue">'+esc(iss[k])+'</em>':'')+'</div>';}).join("")+'</div>');}
 function personForm(p){var e=p||{},mg=ui.role==="mgmt";
- var f=[{k:"name",l:"Full name",v:e.name,wide:1},{k:"empId",l:"Employee ID",v:e.empId,opt:1},{k:"role",l:"Designation",v:e.role,opt:1},{k:"trade",l:"Department",v:e.trade,opt:1},{k:"site",l:"Site",type:"select",options:sites().concat(["All projects"]),v:e.site},{k:"email",l:"Company email ID",type:"email",v:e.email,opt:1},{k:"phone",l:"Phone",v:e.phone,opt:1},{k:"joining",l:"Joining date",type:"date",v:e.joining,opt:1},{k:"dob",l:"Date of birth",type:"date",v:e.dob,opt:1},{k:"status",l:"Status",type:"select",options:["Active","Inactive"],v:e.status||"Active"}];
+ var f=[{k:"name",l:"Full name",v:e.name,wide:1},{k:"empId",l:"Employee ID",v:e.empId,opt:1},{k:"role",l:"Designation",v:e.role,opt:1,list:accessDefs().designations.map(function(d){return d.name;})},{k:"trade",l:"Department",v:e.trade,opt:1},{k:"site",l:"Site",type:"select",options:sites().concat(["All projects"]),v:e.site},{k:"email",l:"Company email ID",type:"email",v:e.email,opt:1},{k:"phone",l:"Phone",v:e.phone,opt:1},{k:"joining",l:"Joining date",type:"date",v:e.joining,opt:1},{k:"dob",l:"Date of birth",type:"date",v:e.dob,opt:1},{k:"status",l:"Status",type:"select",options:["Active","Inactive"],v:e.status||"Active"},{k:"projects",l:"Assigned projects (decides which sites they see and can check in at)",type:"checks",wide:1,options:D.projects.map(function(x){return [x.id,x.name];}),v:e.projects||[]}];
  if(mg)f=f.concat([{k:"salary",l:"Monthly salary (₹)",type:"number",v:e.salary||"",opt:1},{k:"pan",l:"PAN",v:e.pan,opt:1},{k:"aadhaar",l:"Aadhaar number",v:e.aadhaar,opt:1},{k:"father",l:"Father’s name",v:e.father,opt:1},{k:"mother",l:"Mother’s name",v:e.mother,opt:1},{k:"bank",l:"Bank name",v:e.bank,opt:1},{k:"account",l:"Bank account number",v:e.account,opt:1},{k:"ifsc",l:"IFSC code",v:e.ifsc,opt:1}]);
- form(p?"Edit "+p.name:"Add person",mg?"Leave a field empty if you don’t have it yet. It will show as missing.":"",f,function(v){if("salary" in v)v.salary=+v.salary||0;["pan","ifsc"].forEach(function(k){if(v[k])v[k]=v[k].toUpperCase().replace(/\s/g,"");});["aadhaar","account"].forEach(function(k){if(v[k])v[k]=v[k].replace(/[\s-]/g,"");});
+ form(p?"Edit "+p.name:"Add person",mg?"Leave a field empty if you don’t have it yet. It will show as missing.":"",f,function(v){v.projects=[].concat(v.projects||[]).map(Number);if("salary" in v)v.salary=+v.salary||0;["pan","ifsc"].forEach(function(k){if(v[k])v[k]=v[k].toUpperCase().replace(/\s/g,"");});["aadhaar","account"].forEach(function(k){if(v[k])v[k]=v[k].replace(/[\s-]/g,"");});
   if(p)Object.assign(p,v);else{v.id=nid(D.people);D.people.push(v);}toast(p?"Details saved":"Person added");},p?"Save details":"Add person");}
 /* import */
 var IMPMAP={name:"name",employeename:"name",fullname:"name",pan:"pan",panno:"pan",pannumber:"pan",emailid:"email",email:"email",officialemail:"email",employeeid:"empId",empid:"empId",joiningdate:"joining",dateofjoining:"joining",doj:"joining",designation:"role",department:"trade",salary:"salary",monthlysalary:"salary",project:"project",site:"project",dob:"dob",dateofbirth:"dob",aadharcardno:"aadhaar",aadhaarcardno:"aadhaar",aadhar:"aadhaar",aadhaar:"aadhaar",aadharno:"aadhaar",aadhaarno:"aadhaar",fathersname:"father",fathername:"father",mothersname:"mother",mothername:"mother",bankname:"bank",bank:"bank",bankacno:"account",bankaccountno:"account",bankaccountnumber:"account",accountno:"account",accountnumber:"account",ifsccode:"ifsc",ifsc:"ifsc",phone:"phone",mobile:"phone",phoneno:"phone",mobileno:"phone",contactno:"phone"};
@@ -775,7 +783,7 @@ function handleImportFile(input){var f=input.files&&input.files[0];if(!f)return;
 
 /* ---------- render ---------- */
 var main=document.getElementById("main"),navEl=document.getElementById("nav");
-function allowed(v){var a=ALLOW[ui.role];return !a||a.indexOf(v)>-1;}
+function allowed(v){var cp=curPerson();if(cp){if(v==="overview")return true;if(v==="access")return false;var ac=accessFor(cp),b=ALLOW[ac.base];return ac.views.indexOf(v)>-1&&(!b||b.indexOf(v)>-1);}if(v==="access"&&LIVE.on&&!LIVE.admin)return false;var a=ALLOW[ui.role];return !a||a.indexOf(v)>-1;}
 function render(){
  if(!allowed(ui.view))ui.view="overview";
  var a=document.activeElement,aid=a&&main.contains(a)?a.id:null,pos=null;try{pos=a.selectionStart;}catch(e){}
@@ -785,7 +793,7 @@ function render(){
  document.getElementById("whoav").textContent=me().name.split(" ").slice(0,2).map(function(w){return w[0];}).join("").toUpperCase();
  document.getElementById("role").value=ui.role;
  var g=liveGate();if(g){main.innerHTML=g;paintLive();return;}
- var note=ui.view==="overview"&&LIVE.admin&&ui.role!=="mgmt"?'<div class="note pane">'+ic("alert",16)+'<span>Previewing as <b>'+esc(me().name)+'</b> ('+me().label+'). '+(LIVE.on?'Changes you make here are saved to the shared data.':'Data is saved only in this browser.')+'</span></div>':'';
+ var note=ui.previewPid!=null&&curPerson()?'<div class="note pane">'+ic("alert",16)+'<span>Previewing as <b>'+esc(me().name)+'</b> ('+esc(me().label)+'). This is what they see.</span><button class="btn sm" data-act="stop-preview" id="b-stop-preview">Stop preview</button></div>':ui.view==="overview"&&LIVE.admin&&ui.role!=="mgmt"?'<div class="note pane">'+ic("alert",16)+'<span>Previewing as <b>'+esc(me().name)+'</b> ('+me().label+'). '+(LIVE.on?'Changes you make here are saved to the shared data.':'Data is saved only in this browser.')+'</span></div>':'';
  main.innerHTML=note+V[ui.view]();paintLive();
  if(aid){var el=document.getElementById(aid);if(el){el.focus();try{if(pos!=null)el.setSelectionRange(pos,pos);}catch(e){}}}
 }
@@ -797,14 +805,15 @@ function closeModal(){mroot.innerHTML="";onSubmit=null;if(lastFocus&&document.co
 function form(title,sub,fields,cb,submitLabel){
  lastFocus=document.activeElement;onSubmit=cb;
  mroot.innerHTML='<div class="overlay" data-act="close-overlay"><form class="modal glass" id="mform" role="dialog" aria-modal="true" aria-label="'+esc(title)+'"><div><h2>'+esc(title)+'</h2>'+(sub?'<p class="sub" style="margin:4px 0 0">'+sub+'</p>':'')+'</div><div class="fgrid">'+fields.map(function(f){var id="f-"+f.k,c;
+  if(f.type==="checks"){var vv=(f.v||[]).map(String);return '<div class="f"'+(f.wide?' style="grid-column:1/-1"':'')+'><span>'+f.l+'</span><div class="chips">'+f.options.map(function(o){var on=vv.indexOf(String(o[0]))>-1;return '<label class="chip'+(on?" on":"")+'"><input type="checkbox" name="'+f.k+'" value="'+esc(o[0])+'"'+(on?" checked":"")+'>'+esc(o[1])+'</label>';}).join("")+'</div></div>';}
   if(f.type==="select")c='<select id="'+id+'" name="'+f.k+'">'+f.options.map(function(o){var v=Array.isArray(o)?o[0]:o,l=Array.isArray(o)?o[1]:o;return '<option value="'+esc(v)+'"'+(String(f.v)===String(v)?" selected":"")+'>'+esc(l)+'</option>';}).join("")+'</select>';
   else if(f.type==="textarea")c='<textarea id="'+id+'" name="'+f.k+'" rows="3"'+(f.opt?"":" required")+'>'+esc(f.v||"")+'</textarea>';
-  else c='<input id="'+id+'" name="'+f.k+'" type="'+(f.type||"text")+'" value="'+esc(f.v==null?"":f.v)+'"'+(f.opt?"":" required")+(f.type==="number"?' min="0" step="any"':'')+'>';
+  else c='<input id="'+id+'" name="'+f.k+'" type="'+(f.type||"text")+'" value="'+esc(f.v==null?"":f.v)+'"'+(f.opt?"":" required")+(f.type==="number"?' min="0" step="any"':'')+(f.list?' list="dl-'+f.k+'"':'')+'>'+(f.list?'<datalist id="dl-'+f.k+'">'+f.list.map(function(o){return '<option value="'+esc(o)+'">';}).join("")+'</datalist>':'');
   return '<label class="f"'+(f.wide?' style="grid-column:1/-1"':'')+'>'+f.l+c+'</label>';}).join("")+'</div>'+(cb?'<div class="acts"><button type="button" class="btn" data-act="close" id="m-cancel">Cancel</button><button class="btn primary" id="m-save">'+(submitLabel||"Save")+'</button></div>':'<div class="acts"><button type="button" class="btn primary" data-act="close" id="m-cancel">Close</button></div>')+'</form></div>';
  var first=mroot.querySelector("input,select,textarea,button");if(first)first.focus();
 }
 function info(title,html){lastFocus=document.activeElement;onSubmit=null;mroot.innerHTML='<div class="overlay" data-act="close-overlay"><div class="modal glass" role="dialog" aria-modal="true" aria-label="'+esc(title)+'">'+html+'<div class="acts"><button class="btn primary" data-act="close" id="m-cancel">Close</button></div></div></div>';mroot.querySelector("#m-cancel").focus();}
-mroot.addEventListener("submit",function(e){e.preventDefault();var v={};new FormData(e.target).forEach(function(val,k){v[k]=val;});var cb=onSubmit;closeModal();if(cb){cb(v);save();render();}});
+mroot.addEventListener("submit",function(e){e.preventDefault();var v={};new FormData(e.target).forEach(function(val,k){v[k]=(k in v)?[].concat(v[k],val):val;});var cb=onSubmit;closeModal();if(cb){cb(v);save();render();}});
 var toastT;function toast(m){var t=document.getElementById("toast");t.textContent=m;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(function(){t.hidden=true;},2600);}
 function popts(){return projs().map(function(p){return [p.id,p.name];});}
 function copy(text,msg){function fb(){info("Copy this text",'<h2>Copy this text</h2><textarea class="field" rows="10" style="width:100%" id="copy-fallback" readonly>'+esc(text)+'</textarea>');var ta=document.getElementById("copy-fallback");ta.focus();ta.select();}
@@ -900,8 +909,8 @@ function applyRemote(){if(!LIVE.cols.every(function(c){return LIVE.got[c];}))ret
  if(LIVE.status!=="readonly")LIVE.status=LIVE.cols.every(function(c){return LIVE.got[c]===2;})?"live":"cached";
  autoLink();syncMe();paintLive();render();}
 function autoLink(){if(LIVE.admin||LIVE.link!=null||!LIVE.email||!LIVE.uid)return;var p=D.people.find(function(x){return x.email&&String(x.email).trim().toLowerCase()===LIVE.email;});if(p){LIVE.link=p.id;clearTimeout(LIVE.pushT);LIVE.pushT=setTimeout(pushLive,500);}}
-function syncMe(){if(LIVE.admin)return;ui.role="emp";var p=LIVE.link!=null&&D.people.find(function(x){return x.id==LIVE.link;});ME.emp.name=p?p.name:"";}
-function paintLive(){var n2=document.getElementById("nav2");if(n2)n2.hidden=!window.AKERP_SIGNOUT;var el=document.getElementById("live");if(!el)return;var m={live:["Live","","Shared data, updating live"],cached:["Syncing","amber","Showing a saved copy while shared data loads"],readonly:["View only","mute","You can view shared data but not change it"],empty:["Waiting","amber","Management has not opened the app yet"],slow:["Offline","coral","Shared data can’t be reached yet. Changes are not saved."],local:["This browser","mute","Data is saved only in this browser"]}[LIVE.status]||["",""];
+function syncMe(){if(LIVE.admin)return;var cp0=LIVE.link!=null&&D.people.find(function(x){return x.id==LIVE.link;});ui.role=cp0?accessFor(cp0).base:"emp";var p=LIVE.link!=null&&D.people.find(function(x){return x.id==LIVE.link;});ME.emp.name=p?p.name:"";}
+function paintLive(){var n2=document.getElementById("nav2");if(n2)n2.hidden=!window.AKERP_SIGNOUT;paintInstall();var el=document.getElementById("live");if(!el)return;var m={live:["Live","","Shared data, updating live"],cached:["Syncing","amber","Showing a saved copy while shared data loads"],readonly:["View only","mute","You can view shared data but not change it"],empty:["Waiting","amber","Management has not opened the app yet"],slow:["Offline","coral","Shared data can’t be reached yet. Changes are not saved."],local:["This browser","mute","Data is saved only in this browser"]}[LIVE.status]||["",""];
  el.textContent=m[0];el.className="pill live "+m[1];el.title=m[2];el.hidden=!m[0];
  var rs=document.getElementById("role");if(rs)rs.hidden=LIVE.on&&!LIVE.admin;}
 setInterval(function(){if(LIVE.dirty&&!busy())applyRemote();},1200);
@@ -925,6 +934,60 @@ function liveGate(){
   return panel("Who are you?","Pick your name once. Your check-ins, leave and onboarding go under it. Management can change this if you pick the wrong one.","",
    '<div class="tools" style="flex-wrap:wrap;gap:8px">'+(LIVE.uid?'<select id="link-pick" class="field"><option value="">Choose your name</option>'+ps.map(function(p){return '<option value="'+p.id+'">'+esc(p.name)+' · '+esc(p.site)+'</option>';}).join("")+'</select><button class="btn primary" data-act="link-me" id="b-link-me">This is me</button>':'<p class="sub" style="margin:0">Sign in to use this page as an employee.</p>')+'</div>');}
  return "";}
+/* ---------- access by designation and assigned projects ---------- */
+var BASES=[["mgmt","Management"],["pm","Project manager"],["emp","Site staff"]];
+var MODN={projects:"Projects",attendance:"Attendance",leave:"Leave requests",financials:"Financials",commercial:"Commercial control",lineup:"Project lineup",quote:"Manpower quote",field:"Field operations",controls:"Project controls",onboarding:"Onboarding",workforce:"Employees"};
+function modsFor(base){return base==="mgmt"?Object.keys(MODN):ALLOW[base].filter(function(v){return v!=="overview";});}
+function accessDefs(){if(!D.access||!Array.isArray(D.access.designations))D.access=seed().access;return D.access;}
+function accessFor(p){var A0=accessDefs(),r=String(p&&p.role||"").trim().toLowerCase();return A0.designations.find(function(d){return d.name.trim().toLowerCase()===r;})||A0.fallback;}
+function curPerson(){var id=null;if(LIVE.on&&!LIVE.admin)id=LIVE.link;else if(ui.previewPid!=null)id=ui.previewPid;if(id==null)return null;return D.people.find(function(x){return x.id==id;})||null;}
+function checkSites(p){var ids=(p.projects||[]).map(Number);return ids.length?D.projects.filter(function(x){return ids.indexOf(x.id)>-1;}):[siteOf(p.site)].filter(Boolean);}
+function nearestSite(p,pos){var l=checkSites(p).filter(hasLoc);if(!l.length)return checkSites(p)[0];return l.slice().sort(function(a,b){return distM(a.lat,a.lng,pos.lat,pos.lng)-distM(b.lat,b.lng,pos.lat,pos.lng);})[0];}
+function projChips(p){var ids=(p.projects||[]).map(Number);return '<div class="chips">'+D.projects.map(function(x){var on=ids.indexOf(x.id)>-1;return '<label class="chip'+(on?" on":"")+'"><input type="checkbox" data-chg="pproj" data-id="'+p.id+'" value="'+x.id+'"'+(on?" checked":"")+'>'+esc(x.name)+'</label>';}).join("")+'</div>';}
+function desigRow(d,i){var mods=modsFor(d.base);return '<tr><td><strong>'+esc(d.name)+'</strong>'+(i==="fb"?'<br><span class="sub">Anyone whose designation isn’t listed above</span>':'')+'</td>'+
+ '<td>'+'<select class="field" data-chg="dbase" data-i="'+i+'" aria-label="Base view for '+esc(d.name)+'">'+BASES.map(function(b){return '<option value="'+b[0]+'"'+(d.base===b[0]?" selected":"")+'>'+b[1]+'</option>';}).join("")+'</select></td>'+
+ '<td><select class="field" data-chg="dscope" data-i="'+i+'" aria-label="Projects for '+esc(d.name)+'"><option value="assigned"'+(d.scope!=="all"?" selected":"")+'>Assigned projects</option><option value="all"'+(d.scope==="all"?" selected":"")+'>All projects</option></select></td>'+
+ '<td><div class="chips">'+mods.map(function(m){var on=d.views.indexOf(m)>-1;return '<label class="chip'+(on?" on":"")+'"><input type="checkbox" data-chg="dmod" data-i="'+i+'" value="'+m+'"'+(on?" checked":"")+'>'+MODN[m]+'</label>';}).join("")+'</div></td>'+
+ '<td>'+(i==="fb"?'':'<button class="btn sm" data-act="desig-del" data-i="'+i+'" id="dd-'+i+'">Remove</button>')+'</td></tr>';}
+V.access=function(){
+ if(LIVE.on&&!LIVE.admin)return head("Access","Access","Only management can change access.","");
+ var A0=accessDefs(),t=ui.tab.acc||"people",names=A0.designations.map(function(d){return d.name;});
+ var body;
+ if(t==="people"){var ps=D.people.filter(function(p){return p.status==="Active"&&match("acc",p.name+" "+(p.role||""));});
+  body=panel("People","Pick each person’s designation and the projects they work on. Their designation decides what they can open; their projects decide which sites they see and can check in at.",'<input class="field" type="search" data-search="acc" placeholder="Search people" aria-label="Search people" value="'+esc(ui.q.acc||"")+'">',
+   '<div class="tw pane"><table><thead><tr><th>Person</th><th>Designation</th><th>Projects</th><th>Access</th><th></th></tr></thead><tbody>'+ps.map(function(p){var a=accessFor(p),opts=names.slice();if(p.role&&opts.map(function(x){return x.toLowerCase();}).indexOf(String(p.role).trim().toLowerCase())<0)opts.push(p.role);
+    return '<tr><td><strong>'+esc(p.name)+'</strong><br><span class="sub">'+esc(p.email||"No company email yet")+'</span></td>'+
+     '<td><select class="field" data-chg="pdesig" data-id="'+p.id+'" aria-label="Designation of '+esc(p.name)+'"><option value="">Not set</option>'+opts.map(function(o){return '<option'+(String(p.role||"").trim().toLowerCase()===o.toLowerCase()?" selected":"")+'>'+esc(o)+'</option>';}).join("")+'</select></td>'+
+     '<td>'+projChips(p)+'</td><td><span class="pill '+(a.base==="mgmt"?"":a.base==="pm"?"sky":"mute")+'">'+esc(a===A0.fallback?"Other staff":a.name)+'</span><br><span class="sub">'+(a.scope==="all"?"All projects":"Assigned projects")+'</span></td>'+
+     '<td><button class="btn sm" data-act="preview-as" data-id="'+p.id+'" id="pv-'+p.id+'">Preview</button></td></tr>';}).join("")+'</tbody></table></div>');}
+ else body=panel("Designations","Choose what each designation can open. Site staff see only their own attendance, leave and onboarding; project managers see their projects’ teams; management sees everything.",btn("desig-new","Add designation","sm","plus"),
+   '<div class="tw pane"><table><thead><tr><th>Designation</th><th>Works as</th><th>Projects</th><th>Can open</th><th></th></tr></thead><tbody>'+A0.designations.map(desigRow).join("")+desigRow(A0.fallback,"fb")+'</tbody></table></div>'+
+   '<p class="sub" style="margin:0">PAN, Aadhaar, bank details and salary are only ever visible to owners of the SharePoint site, whatever the designation.</p>');
+ return head("Workspace / Access","Access","Who sees what in Ak’s ERP.","")+tabs("acc",[["people","People"],["desig","Designations"]])+body;};
+function desigAt(i){var A0=accessDefs();return i==="fb"?A0.fallback:A0.designations[+i];}
+function onAccessChange(t){var c=t.dataset.chg;
+ if(c==="pdesig"){var p=person(t.dataset.id);p.role=t.value;save();render();toast(p.name+": "+(t.value||"no designation"));return true;}
+ if(c==="pproj"){var q=person(t.dataset.id),id=+t.value,ids=(q.projects||[]).map(Number).filter(function(x){return x!==id;});if(t.checked)ids.push(id);q.projects=ids;var pr=D.projects.find(function(x){return x.id===id;});if(ids.length===1||!q.site||q.site==="All projects")q.site=(D.projects.find(function(x){return x.id===ids[0];})||{}).site||q.site;save();render();toast(q.name+(t.checked?" added to ":" removed from ")+(pr?pr.name:"project"));return true;}
+ if(c==="dbase"){var d=desigAt(t.dataset.i);d.base=t.value;var ok=modsFor(d.base);d.views=d.views.filter(function(v){return ok.indexOf(v)>-1;});if(!d.views.length)d.views=ok.slice();save();render();return true;}
+ if(c==="dscope"){desigAt(t.dataset.i).scope=t.value;save();render();return true;}
+ if(c==="dmod"){var e=desigAt(t.dataset.i),v=t.value;e.views=e.views.filter(function(x){return x!==v;});if(t.checked)e.views.push(v);save();render();return true;}
+ return false;}
+A["desig-new"]=function(){form("Add designation","For example Site Engineer, Supervisor or Quantity Surveyor. Use the same wording as in Employees.",[{k:"name",l:"Designation",wide:1},{k:"base",l:"Works as",type:"select",options:BASES},{k:"scope",l:"Projects",type:"select",options:[["assigned","Assigned projects"],["all","All projects"]]}],function(v){var A0=accessDefs();if(A0.designations.some(function(d){return d.name.trim().toLowerCase()===v.name.trim().toLowerCase();})){toast("That designation already exists");return;}A0.designations.push({name:v.name.trim(),base:v.base,scope:v.scope,views:modsFor(v.base).slice()});ui.tab.acc="desig";toast("Designation added");},"Add");};
+A["desig-del"]=function(d){var A0=accessDefs(),x=A0.designations[+d.i];A0.designations.splice(+d.i,1);save();render();toast(x.name+" removed. People with it now get the Other staff access.");};
+A["preview-as"]=function(d){var p=person(d.id),a=accessFor(p);ui.previewPid=p.id;ui.role=a.base;ui.emp=null;ui.ob=null;ui.draft=null;ui.f={};go("overview");toast("Previewing as "+p.name);};
+A["stop-preview"]=function(){ui.previewPid=null;ui.role="mgmt";go("access");};
+/* ---------- install on phones ---------- */
+var installEvt=null;
+window.addEventListener("beforeinstallprompt",function(e){e.preventDefault();installEvt=e;paintInstall();});
+window.addEventListener("appinstalled",function(){installEvt=null;paintInstall();toast("Ak’s ERP is installed");});
+function isStandalone(){try{return window.matchMedia("(display-mode: standalone)").matches||navigator.standalone===true;}catch(e){return false;}}
+function paintInstall(){var b=document.getElementById("install");if(b)b.hidden=!window.AKERP_CONFIG||isStandalone();}
+A.install=function(){if(installEvt){installEvt.prompt();installEvt.userChoice.then(function(){installEvt=null;paintInstall();});return;}
+ var ua=navigator.userAgent||"",ios=/iphone|ipad|ipod/i.test(ua)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+ info("Install Ak’s ERP",'<div><h2>Install Ak’s ERP</h2><p class="sub" style="margin:4px 0 0">It opens full screen like any other app, and you stay signed in.</p></div>'+
+  (ios?'<ol class="steps"><li>Open this page in <b>Safari</b>. Other browsers on iPhone can’t install it.</li><li>Tap the <b>Share</b> button (the square with an arrow).</li><li>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open Ak’s ERP from your home screen and allow location when asked.</li></ol>'
+   :'<ol class="steps"><li>Open this page in <b>Chrome</b>.</li><li>Tap the <b>⋮</b> menu at the top right.</li><li>Tap <b>Install app</b> (or <b>Add to Home screen</b>), then <b>Install</b>.</li><li>Open Ak’s ERP from your home screen and allow location when asked.</li></ol>'));};
+
 A.signout=function(){if(window.AKERP_SIGNOUT)window.AKERP_SIGNOUT();};
 A.backup=function(){try{var b=new Blob([JSON.stringify(D)],{type:"application/json"}),a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="ak-erp-backup-"+TODAY+".json";document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},1000);toast("Backup downloaded. It includes HR details, so keep it private.");}catch(e){toast("Could not create the backup file.");}};
 A.restore=function(){var i=document.createElement("input");i.type="file";i.accept=".json,application/json";i.onchange=function(){var f=i.files&&i.files[0];if(!f)return;var r=new FileReader();r.onload=function(){var x;try{x=JSON.parse(r.result);}catch(e){toast("That file isn't an Ak's ERP backup.");return;}if(!x||!Array.isArray(x.people)||!Array.isArray(x.projects)||!x.register){toast("That file isn't an Ak's ERP backup.");return;}var b=seed();for(var k in b)if(!(k in x))x[k]=b[k];D=x;save();render();toast("Restored "+x.people.length+" employees and "+x.projects.length+" projects. Saving to SharePoint…");};r.readAsText(f);};i.click();};
@@ -950,9 +1013,10 @@ document.addEventListener("change",function(e){var t=e.target;
  else if(t.id==="pay-basis"){D.payrule.basis=t.value;save();render();toast("Salary basis: "+BASIS[t.value]);}
  else if(t.id==="rng-preset"){ui.rng={preset:t.value};render();}
  else if(t.id==="rng-from"||t.id==="rng-to"){var f=document.getElementById("rng-from"),g=document.getElementById("rng-to");ui.rng={preset:"custom",from:f.value,to:g.value};render();}
- else if(t.id==="role"){ui.ob=null;ui.draft=null;ui.emp=null;ui.role=t.value;try{localStorage.setItem(KEY+":role",ui.role);}catch(x){}ui.f={};render();toast("Viewing as "+me().name+", "+me().label.toLowerCase());}
+ else if(t.id==="role"){ui.previewPid=null;ui.ob=null;ui.draft=null;ui.emp=null;ui.role=t.value;try{localStorage.setItem(KEY+":role",ui.role);}catch(x){}ui.f={};render();toast("Viewing as "+me().name+", "+me().label.toLowerCase());}
  else if(t.dataset.filter){ui.f[t.dataset.filter]=t.value;render();}
  else if(t.dataset.chg==="mark"){var mm={"—":"","Present":"P","Half day":"H","Absent":"A","Weekly off":"S"};setCode(t.dataset.id,TODAY,mm[t.value]);save();render();toast("Marked "+t.value.toLowerCase());}
+ else if(t.dataset.chg&&onAccessChange(t)){}
  else if(t.dataset.chg){var m={lead:["leads","stage"],change:["changes","status"],safety:["safety","status"],control:["controls","status"]}[t.dataset.chg];D[m[0]].find(function(x){return x.id==t.dataset.id;})[m[1]]=t.value;save();render();toast("Updated to "+t.value);}
 });
 window.addEventListener("hashchange",function(){var h=location.hash.slice(1);if(V[h]&&h!==ui.view){ui.view=h;render();}});
