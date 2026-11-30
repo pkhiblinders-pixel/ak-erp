@@ -1,0 +1,223 @@
+/* Ak's ERP: Microsoft 365 sign-in and SharePoint lists as the shared store.
+ *
+ * Needs config.js (clientId, tenantId, siteUrl) and msal-browser.min.js next to index.html.
+ * Data lives in three lists on the SharePoint site, created the first time a site owner signs in:
+ *   ErpData     shared data: projects, staff (without HR fields), register, check-ins, leave
+ *   ErpHR       PAN, Aadhaar, bank, DOB, parents, salary. Only the site's Owners group can open it.
+ *   ErpPrivate  onboarding forms and name links. Members see and edit only their own; owners see all.
+ * Each document is one list item: Title holds its path ("reg/p4"), Payload holds JSON.
+ */
+(function () {
+  "use strict";
+  var C = window.AKERP_CONFIG || {};
+  var LISTS = { data: "ErpData", hr: "ErpHR", priv: "ErpPrivate" };
+  var FULL_CONTROL = 1073741829, POLL_MS = 8000;
+  var bad = function (v) { return !v || /x{4}|paste|your-|<|>/i.test(String(v)); };
+  var missing = ["clientId", "tenantId", "siteUrl"].filter(function (k) { return bad(C[k]); });
+  var WEB = String(C.siteUrl || "").replace(/\/+$/, "");
+  var ORIGIN = "";
+  try { ORIGIN = new URL(WEB).origin; } catch (e) { if (missing.indexOf("siteUrl") < 0) missing.push("siteUrl"); }
+  var SCOPE = ORIGIN + "/AllSites.Write";
+  var pca = null, account = null;
+
+  /* ---------- sign-in gate ---------- */
+  var gateEl = null;
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function gate(kind, detail) {
+    document.documentElement.classList.add("erplock");
+    if (!gateEl) { gateEl = document.createElement("div"); gateEl.id = "erpgate"; document.body.appendChild(gateEl); }
+    var T = {
+      loading: ["Signing you in", "Checking your Microsoft 365 account.", ""],
+      signin: ["Sign in to Ak's ERP", "Use your work Microsoft 365 account.", '<button type="button" class="eg-btn" id="eg-signin">Sign in with Microsoft</button>'],
+      setup: ["Ak's ERP isn't connected yet", "config.js is missing: <b>" + esc(missing.join(", ")) + "</b>. Fill it in on GitHub, wait a minute, then reload.", '<button type="button" class="eg-btn" id="eg-reload">Reload</button>'],
+      denied: ["No access to the ERP site", "You're signed in as <b>" + esc(detail || "") + "</b>, but the SharePoint site refused access. Ask management to add you to the site, then reload.", '<button type="button" class="eg-btn" id="eg-reload">Reload</button><button type="button" class="eg-btn ghost" id="eg-out">Use another account</button>'],
+      error: ["Couldn't connect", esc(detail || "Something went wrong reaching SharePoint.") + " Check your connection and reload.", '<button type="button" class="eg-btn" id="eg-reload">Reload</button><button type="button" class="eg-btn ghost" id="eg-out">Sign out</button>']
+    }[kind];
+    gateEl.innerHTML = '<div class="eg-card"><div class="eg-mark">AK</div><h1>' + T[0] + '</h1><p>' + T[1] + '</p><div class="eg-acts">' + T[2] + '</div></div>';
+    var b = gateEl.querySelector("#eg-signin"); if (b) b.onclick = signIn;
+    var r = gateEl.querySelector("#eg-reload"); if (r) r.onclick = function () { location.reload(); };
+    var o = gateEl.querySelector("#eg-out"); if (o) o.onclick = signOut;
+  }
+  function ungate() { document.documentElement.classList.remove("erplock"); if (gateEl) { gateEl.remove(); gateEl = null; } }
+  function signIn() { pca.loginRedirect({ scopes: [SCOPE], prompt: "select_account" }); }
+  function signOut() { if (pca) pca.logoutRedirect({ account: account || undefined }); else location.reload(); }
+  window.AKERP_SIGNOUT = signOut;
+
+  var signedIn = (async function () {
+    if (missing.length) { gate("setup"); return new Promise(function () {}); }
+    if (!window.msal) { gate("error", "The sign-in library (msal-browser.min.js) did not load."); return new Promise(function () {}); }
+    gate("loading");
+    pca = new msal.PublicClientApplication({
+      auth: { clientId: C.clientId, authority: "https://login.microsoftonline.com/" + C.tenantId, redirectUri: location.origin + location.pathname, navigateToLoginRequestUrl: false },
+      cache: { cacheLocation: "localStorage" }
+    });
+    await pca.initialize();
+    var res = null;
+    try { res = await pca.handleRedirectPromise(); } catch (e) { gate("error", e.message); return new Promise(function () {}); }
+    account = (res && res.account) || pca.getActiveAccount() || pca.getAllAccounts()[0] || null;
+    if (!account) { gate("signin"); return new Promise(function () {}); }
+    pca.setActiveAccount(account);
+    return true;
+  })();
+
+  async function token() {
+    try { return (await pca.acquireTokenSilent({ scopes: [SCOPE], account: account })).accessToken; }
+    catch (e) {
+      if (window.msal && e instanceof msal.InteractionRequiredAuthError) { await pca.acquireTokenRedirect({ scopes: [SCOPE], account: account }); }
+      throw e;
+    }
+  }
+  async function call(method, url, headers, body) {
+    var h = Object.assign({ Authorization: "Bearer " + (await token()) }, headers || {});
+    return fetch(url, { method: method, headers: h, body: body, credentials: "omit" });
+  }
+  function get(u) { return call("GET", u, { Accept: "application/json;odata=nometadata" }); }
+  function post(u, body, extra) {
+    return call("POST", u, Object.assign({ Accept: "application/json;odata=verbose", "Content-Type": "application/json;odata=verbose" }, extra || {}), body === undefined ? undefined : JSON.stringify(body));
+  }
+  function lurl(list, rest) { return WEB + "/_api/web/lists/getbytitle('" + list + "')" + (rest || ""); }
+  function listFor(path) { var c = path.split("/")[0]; return c === "hr" ? LISTS.hr : (c === "ob" || c === "link") ? LISTS.priv : LISTS.data; }
+
+  /* ---------- the store ---------- */
+  var S = { cache: {}, listeners: [], loaded: {}, missing: {}, lastWrite: {}, types: {}, isAdmin: false, isOwner: false, userId: null, email: null };
+
+  var connected = signedIn.then(async function () {
+    var r = await get(WEB + "/_api/web/currentuser?$select=Id,Email,UserPrincipalName,IsSiteAdmin");
+    if (r.status === 401 || r.status === 403 || r.status === 404) { gate("denied", account.username); return new Promise(function () {}); }
+    if (!r.ok) { gate("error", "SharePoint answered " + r.status + "."); return new Promise(function () {}); }
+    var me = await r.json();
+    S.userId = "u" + me.Id;
+    S.email = String(me.Email || me.UserPrincipalName || account.username || "").toLowerCase();
+    var p = await get(WEB + "/_api/web/effectivebasepermissions");
+    var low = 0;
+    if (p.ok) { var pj = await p.json(); low = Number(pj.Low) >>> 0; }
+    S.isAdmin = !!me.IsSiteAdmin || !!(low & 2048);            // Manage Lists
+    S.isOwner = !!me.IsSiteAdmin || !!(low & (1 << 29));       // Manage Web
+    await provision();
+    await pollOnce();
+    ungate();
+    setInterval(function () { if (document.visibilityState === "visible") pollOnce(); }, POLL_MS);
+    document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") pollOnce(); });
+    return true;
+  }).catch(function (e) { gate("error", e && e.message); return new Promise(function () {}); });
+
+  async function provision() {
+    var all = [LISTS.data, LISTS.hr, LISTS.priv];
+    for (var i = 0; i < all.length; i++) {
+      var list = all[i];
+      var r = await get(lurl(list, "?$select=Id,ListItemEntityTypeFullName"));
+      if (r.ok) { S.types[list] = (await r.json()).ListItemEntityTypeFullName; continue; }
+      if (!S.isAdmin) { S.missing[list] = true; continue; }
+      var c = await post(WEB + "/_api/web/lists", { __metadata: { type: "SP.List" }, Title: list, BaseTemplate: 100, NoCrawl: true, Description: "Ak's ERP data. Managed by the Ak's ERP app; do not edit by hand." });
+      if (!c.ok) throw new Error("Could not create the " + list + " list (" + c.status + ").");
+      await post(lurl(list, "/fields/createfieldasxml"), { parameters: { __metadata: { type: "SP.XmlSchemaFieldCreationInformation" }, SchemaXml: '<Field Type="Note" Name="Payload" StaticName="Payload" DisplayName="Payload" NumLines="6" RichText="FALSE" />' } });
+      if (list === LISTS.priv) await post(lurl(list), { __metadata: { type: "SP.List" }, ReadSecurity: 2, WriteSecurity: 2 }, { "X-HTTP-Method": "MERGE", "IF-MATCH": "*" });
+      if (list === LISTS.hr) {
+        await post(lurl(list, "/breakroleinheritance(copyRoleAssignments=false,clearSubscopes=true)"));
+        var g = await get(WEB + "/_api/web/associatedownergroup?$select=Id");
+        if (g.ok) { var gid = (await g.json()).Id; await post(lurl(list, "/roleassignments/addroleassignment(principalid=" + gid + ",roledefid=" + FULL_CONTROL + ")")); }
+      }
+      var t = await get(lurl(list, "?$select=ListItemEntityTypeFullName"));
+      if (t.ok) S.types[list] = (await t.json()).ListItemEntityTypeFullName;
+    }
+  }
+
+  async function readList(list) {
+    if (S.missing[list]) { S.loaded[list] = true; return; }
+    var started = Date.now(), items = [], next = lurl(list, "/items?$select=Id,Title,Payload,Modified&$top=4999");
+    while (next) {
+      var r = await get(next);
+      if (!r.ok) { if (r.status === 401 || r.status === 403 || r.status === 404) break; throw new Error("Read failed (" + r.status + ")"); }
+      var j = await r.json();
+      items = items.concat(j.value || []);
+      next = j["odata.nextLink"] || j["@odata.nextLink"] || null;
+    }
+    var fresh = {};
+    items.forEach(function (it) {
+      if (!it.Title || !it.Payload) return;
+      var body; try { body = JSON.parse(it.Payload); } catch (e) { return; }
+      var prev = fresh[it.Title];
+      if (!prev || prev.mod < it.Modified) fresh[it.Title] = { id: it.Id, body: body, mod: it.Modified };
+    });
+    Object.keys(S.cache).forEach(function (p) { if (listFor(p) === list && !fresh[p] && !((S.lastWrite[p] || 0) > started)) delete S.cache[p]; });
+    Object.keys(fresh).forEach(function (p) { if ((S.lastWrite[p] || 0) > started) return; S.cache[p] = fresh[p]; });
+    S.loaded[list] = true;
+  }
+
+  function deliver(col) {
+    S.listeners.forEach(function (l) {
+      if (col && l.col !== col) return;
+      if (!S.loaded[listFor(l.col + "/x")]) return;
+      var docs = Object.keys(S.cache).filter(function (p) { return p.indexOf(l.col + "/") === 0; }).map(function (p) {
+        var body = S.cache[p].body;
+        return { id: p.slice(l.col.length + 1), exists: true, data: function () { return body; }, metadata: { fromCache: false, hasPendingWrites: false } };
+      });
+      try { l.next({ docs: docs, size: docs.length, empty: !docs.length, metadata: { fromCache: false, hasPendingWrites: false }, docChanges: function () { return []; } }); }
+      catch (e) { console.error(e); }
+    });
+  }
+
+  var polling = false;
+  async function pollOnce() {
+    if (polling) return; polling = true;
+    try {
+      var lists = [LISTS.data, LISTS.priv].concat(S.isAdmin ? [LISTS.hr] : []);
+      for (var i = 0; i < lists.length; i++) await readList(lists[i]);
+      deliver();
+    } catch (e) {
+      S.listeners.forEach(function (l) { if (l.err) l.err({ code: "unavailable", message: String(e) }); });
+    } finally { polling = false; }
+  }
+
+  async function write(path, body) {
+    var list = listFor(path), prev = S.cache[path], type = S.types[list], r;
+    S.lastWrite[path] = Date.now() + 60000;
+    if (body) S.cache[path] = { id: prev ? prev.id : 0, body: body, mod: new Date().toISOString() }; else delete S.cache[path];
+    deliver(path.split("/")[0]);
+    try {
+      if (body && prev && prev.id) {
+        r = await post(lurl(list, "/items(" + prev.id + ")"), { __metadata: { type: type }, Payload: JSON.stringify(body) }, { "X-HTTP-Method": "MERGE", "IF-MATCH": "*" });
+        if (r.status === 404) {
+          r = await post(lurl(list, "/items"), { __metadata: { type: type }, Title: path, Payload: JSON.stringify(body) });
+          if (r.ok && S.cache[path]) S.cache[path].id = (await r.json()).d.Id;
+        }
+      } else if (body) {
+        r = await post(lurl(list, "/items"), { __metadata: { type: type }, Title: path, Payload: JSON.stringify(body) });
+        if (r.ok && S.cache[path]) S.cache[path].id = (await r.json()).d.Id;
+      } else if (prev && prev.id) {
+        r = await post(lurl(list, "/items(" + prev.id + ")"), undefined, { "X-HTTP-Method": "DELETE", "IF-MATCH": "*" });
+        if (r.status === 404) r = { ok: true };
+      } else { S.lastWrite[path] = Date.now(); return; }
+      S.lastWrite[path] = Date.now();
+      if (!r.ok) {
+        if (prev) S.cache[path] = prev; else delete S.cache[path];
+        deliver(path.split("/")[0]);
+        var err = new Error("SharePoint said " + r.status);
+        err.code = (r.status === 401 || r.status === 403) ? "invalid_argument" : "unavailable";
+        throw err;
+      }
+    } catch (e) { S.lastWrite[path] = Date.now(); throw e; }
+  }
+
+  /* ---------- the surface the page uses (same shape as the Claude page's store) ---------- */
+  var db = {
+    collection: function (col) {
+      return {
+        onSnapshot: function (next, err) {
+          var l = { col: col, next: next, err: err };
+          S.listeners.push(l);
+          setTimeout(function () { deliver(col); }, 0);
+          return function () { S.listeners = S.listeners.filter(function (x) { return x !== l; }); };
+        }
+      };
+    },
+    doc: function (path) { return { set: function (b) { return write(path, b); }, delete: function () { return write(path, null); } }; }
+  };
+  var user = {
+    canEdit: async function () { return S.isAdmin; },
+    isOwner: async function () { return S.isOwner; },
+    id: async function () { return S.userId; },
+    email: async function () { return S.email; }
+  };
+  window.claude = { use: async function (n) { await connected; return n === "db" ? db : n === "user" ? user : null; } };
+})();
