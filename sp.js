@@ -17,7 +17,7 @@
   var WEB = String(C.siteUrl || "").replace(/\/+$/, "");
   var ORIGIN = "";
   try { ORIGIN = new URL(WEB).origin; } catch (e) { if (missing.indexOf("siteUrl") < 0) missing.push("siteUrl"); }
-  var SCOPE = ORIGIN + "/AllSites.Write";
+  var SCOPE = ORIGIN + "/.default"; // every SharePoint permission the admin granted the app registration
   var pca = null, account = null;
 
   /* ---------- sign-in gate ---------- */
@@ -31,6 +31,7 @@
       signin: ["Sign in to Ak's ERP", "Use your work Microsoft 365 account.", '<button type="button" class="eg-btn" id="eg-signin">Sign in with Microsoft</button>'],
       setup: ["Ak's ERP isn't connected yet", "config.js is missing: <b>" + esc(missing.join(", ")) + "</b>. Fill it in on GitHub, wait a minute, then reload.", '<button type="button" class="eg-btn" id="eg-reload">Reload</button>'],
       denied: ["No access to the ERP site", "You're signed in as <b>" + esc(detail || "") + "</b>, but the SharePoint site refused access. Ask management to add you to the site, then reload.", '<button type="button" class="eg-btn" id="eg-reload">Reload</button><button type="button" class="eg-btn ghost" id="eg-out">Use another account</button>'],
+      perm: ["One more permission needed", "You're an owner of the ERP site, but the app's sign-in is only allowed to edit list items. Setting up the ERP lists needs more. In <b>Entra ID \u203a App registrations \u203a (this app) \u203a API permissions</b>, add <b>SharePoint \u203a Delegated \u203a AllSites.FullControl</b> and choose <b>Grant admin consent</b>. Then sign out and sign in again here." + (detail ? '<br><span style="opacity:.7;font-size:13px">' + esc(detail) + '</span>' : ""), '<button type="button" class="eg-btn" id="eg-out">Sign out and sign in again</button>'],
       error: ["Couldn't connect", esc(detail || "Something went wrong reaching SharePoint.") + " Check your connection and reload.", '<button type="button" class="eg-btn" id="eg-reload">Reload</button><button type="button" class="eg-btn ghost" id="eg-out">Sign out</button>']
     }[kind];
     gateEl.innerHTML = '<div class="eg-card"><div class="eg-mark">AK</div><h1>' + T[0] + '</h1><p>' + T[1] + '</p><div class="eg-acts">' + T[2] + '</div></div>';
@@ -91,9 +92,19 @@
     var p = await get(WEB + "/_api/web/effectivebasepermissions");
     var low = 0;
     if (p.ok) { var pj = await p.json(); low = Number(pj.Low) >>> 0; }
-    S.isAdmin = !!me.IsSiteAdmin || !!(low & 2048);            // Manage Lists
-    S.isOwner = !!me.IsSiteAdmin || !!(low & (1 << 29));       // Manage Web
-    await provision();
+    // Who counts as management: a site owner, a site collection admin, or someone listed in config.js admins.
+    // (effectivebasepermissions alone isn't enough: it is limited by what the app's sign-in may do.)
+    var inOwners = false;
+    try {
+      var og = await get(WEB + "/_api/web/associatedownergroup?$select=Id");
+      var ug = await get(WEB + "/_api/web/currentuser/groups?$select=Id");
+      if (og.ok && ug.ok) { var oid = (await og.json()).Id; inOwners = ((await ug.json()).value || []).some(function (x) { return x.Id === oid; }); }
+    } catch (e) {}
+    var listed = (C.admins || []).map(function (x) { return String(x).trim().toLowerCase(); }).indexOf(S.email) > -1;
+    S.isAdmin = !!me.IsSiteAdmin || !!(low & 2048) || inOwners || listed;
+    S.isOwner = S.isAdmin;
+    try { await provision(); }
+    catch (e) { if (e && e.perm) { gate("perm", e.message); return new Promise(function () {}); } throw e; }
     await pollOnce();
     ungate();
     setInterval(function () { if (document.visibilityState === "visible") pollOnce(); }, POLL_MS);
@@ -105,21 +116,33 @@
     var all = [LISTS.data, LISTS.hr, LISTS.priv];
     for (var i = 0; i < all.length; i++) {
       var list = all[i];
-      var r = await get(lurl(list, "?$select=Id,ListItemEntityTypeFullName"));
-      if (r.ok) { S.types[list] = (await r.json()).ListItemEntityTypeFullName; continue; }
+      var r = await get(lurl(list, "?$select=Id,ListItemEntityTypeFullName,HasUniqueRoleAssignments"));
+      if (r.ok) {
+        var info = await r.json();
+        S.types[list] = info.ListItemEntityTypeFullName;
+        if (list === LISTS.hr && S.isAdmin && info.HasUniqueRoleAssignments === false) await lockHR(false);
+        continue;
+      }
       if (!S.isAdmin) { S.missing[list] = true; continue; }
       var c = await post(WEB + "/_api/web/lists", { __metadata: { type: "SP.List" }, Title: list, BaseTemplate: 100, NoCrawl: true, Description: "Ak's ERP data. Managed by the Ak's ERP app; do not edit by hand." });
-      if (!c.ok) throw new Error("Could not create the " + list + " list (" + c.status + ").");
+      if (!c.ok) { var pe = new Error("SharePoint refused to create the " + list + " list (" + c.status + ")."); pe.perm = c.status === 401 || c.status === 403; throw pe; }
       await post(lurl(list, "/fields/createfieldasxml"), { parameters: { __metadata: { type: "SP.XmlSchemaFieldCreationInformation" }, SchemaXml: '<Field Type="Note" Name="Payload" StaticName="Payload" DisplayName="Payload" NumLines="6" RichText="FALSE" />' } });
       if (list === LISTS.priv) await post(lurl(list), { __metadata: { type: "SP.List" }, ReadSecurity: 2, WriteSecurity: 2 }, { "X-HTTP-Method": "MERGE", "IF-MATCH": "*" });
-      if (list === LISTS.hr) {
-        await post(lurl(list, "/breakroleinheritance(copyRoleAssignments=false,clearSubscopes=true)"));
-        var g = await get(WEB + "/_api/web/associatedownergroup?$select=Id");
-        if (g.ok) { var gid = (await g.json()).Id; await post(lurl(list, "/roleassignments/addroleassignment(principalid=" + gid + ",roledefid=" + FULL_CONTROL + ")")); }
-      }
+      if (list === LISTS.hr) await lockHR(true);
       var t = await get(lurl(list, "?$select=ListItemEntityTypeFullName"));
       if (t.ok) S.types[list] = (await t.json()).ListItemEntityTypeFullName;
     }
+  }
+
+  // HR details must never sit in a list that members can read: give it its own permissions (owners only)
+  async function lockHR(isNew) {
+    var b = await post(lurl(LISTS.hr, "/breakroleinheritance(copyRoleAssignments=false,clearSubscopes=true)"));
+    if (!b.ok) {
+      if (isNew) await post(lurl(LISTS.hr), undefined, { "X-HTTP-Method": "DELETE", "IF-MATCH": "*" }).catch(function () {});
+      var e = new Error("Couldn't lock the ErpHR list to owners (" + b.status + ")."); e.perm = true; throw e;
+    }
+    var g = await get(WEB + "/_api/web/associatedownergroup?$select=Id");
+    if (g.ok) { var gid = (await g.json()).Id; await post(lurl(LISTS.hr, "/roleassignments/addroleassignment(principalid=" + gid + ",roledefid=" + FULL_CONTROL + ")")); }
   }
 
   async function readList(list) {
