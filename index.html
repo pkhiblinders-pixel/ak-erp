@@ -154,6 +154,14 @@ h2{font:600 15.5px/1.25 var(--body);margin:0}
 .rows{display:flex;flex-direction:column}
 .rows>.row,.rows>.check{background:none;border:0;border-radius:0;-webkit-backdrop-filter:none;backdrop-filter:none;border-top:1px solid var(--stroke-2)}
 .rows>:first-child{border-top:0}
+.finm{gap:6px;align-items:center}.finm input[type=month]{min-width:150px}
+.fin-h{font-size:13px;font-weight:600;letter-spacing:.02em;opacity:.75;margin:6px 2px -4px}
+.fcal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;padding:8px}
+.fcal .fh{text-align:center;font-size:11px;opacity:.6;padding:2px 0}
+.fcal .fd{display:flex;flex-direction:column;align-items:flex-start;gap:1px;min-height:58px;padding:5px 6px;border:1px solid var(--line,rgba(127,127,127,.18));border-radius:8px;background:none;color:inherit;font:inherit;font-size:11px;text-align:left;cursor:pointer;min-width:0;overflow:hidden}
+.fcal .fd.has{background:var(--glass-2)}.fcal .fd.on{outline:2px solid var(--accent);outline-offset:-1px}.fcal .fd.now .dn{color:var(--accent);font-weight:700}
+.fcal .dn{font-size:12px;opacity:.8}.fcal .in{color:var(--accent);font-weight:600;white-space:nowrap}.fcal .out{color:#b5462f;font-weight:600;white-space:nowrap}
+@media(max-width:600px){.fcal{gap:2px;padding:4px}.fcal .fd{min-height:48px;padding:3px;font-size:10px}}
 .txl{padding:0;overflow:hidden}
 .tx{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;width:100%;padding:12px 16px;border:0;border-bottom:1px solid var(--line,rgba(127,127,127,.18));background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 @media(max-width:600px){.tx>.tools{grid-column:1/-1;justify-self:start!important;margin-top:4px}}
@@ -474,18 +482,28 @@ V.leave=function(){
  panel(mine?"Your requests":"Time away for your sites","","",tbl([["Employee"],["Site"],["Dates"],["Type"],["Status"],[mine?"":"Action"]],ls.map(function(l){return ['<strong>'+esc(l.name)+'</strong>',esc(l.site),fd(l.from)+" – "+fd(l.to),esc(l.type),pill(l.status),(!mine&&l.status==="Pending")?'<div class="tools"><button class="btn sm ok" data-act="leave-ok" data-id="'+l.id+'" id="lok-'+l.id+'">Approve</button><button class="btn sm no" data-act="leave-no" data-id="'+l.id+'" id="lno-'+l.id+'">Decline</button></div>':"—"];}),"No leave requests."));
 };
 V.financials=function(){
- var tx=D.transactions.slice().sort(function(a,b){return a.date<b.date?1:-1;});
- var ms={};ms[TODAY.slice(0,7)]=1;tx.forEach(function(t){if(t.date)ms[String(t.date).slice(0,7)]=1;});var months=Object.keys(ms).sort().reverse();
- var fm=ui.f.txm&&ms[ui.f.txm]?ui.f.txm:"",gm=fm||TODAY.slice(0,7),gl=tx.filter(function(t){return txGst(t)&&String(t.date).slice(0,7)===gm;}),gst=gl.reduce(function(a,t){return a+txGst(t);},0);
- var gIn=gl.filter(function(t){return t.type==="Inflow";}).reduce(function(a,t){return a+txGst(t);},0),gRec=gst-gIn;
- return head("Management workspace / Financials","Financials","Payments, receivables, site spend and payroll.",btn("new-entry","Add entry","primary","plus"))+
- '<div class="kpis">'+kpi("Cash inflow",inr(sumT("Inflow")),"Recorded payments, incl. GST","trend")+kpi("Amount to come",inr(sumT("Receivable")),"Outstanding receivables, incl. GST","wallet","sky")+kpi("GST · "+mlabel(gm),inr(gst),gl.length?gl.length+" online entr"+(gl.length===1?"y":"ies")+(gIn&&gRec?" · received "+inr(gIn)+", to come "+inr(gRec):""):"No online entries this month","trend","amber")+kpi("Project spends",inr(sumT("Spend")),"Recorded expenses","box","amber")+kpi("Employee salaries",inr(sumT("Salary")),"Recorded payroll","users","coral")+'</div>'+
- panel("Account activity",tx.length?"Tap an entry to change it or delete it."+(fm?" Showing "+mlabel(fm)+".":""):"",'<select id="pf-txm" data-filter="txm" aria-label="Month"><option value="">All months</option>'+months.map(function(m){return '<option value="'+m+'"'+(fm===m?" selected":"")+'>'+mlabel(m)+'</option>';}).join("")+'</select><select id="pf-txc" data-filter="txc" aria-label="Category"><option value="">All categories</option>'+["Inflow","Receivable","Spend","Salary"].map(function(c){return '<option'+(ui.f.txc===c?" selected":"")+'>'+c+'</option>';}).join("")+'</select>'+copyBtn("transactions"),
-  (function(){var l=tx.filter(function(t){return (!ui.f.txc||t.type===ui.f.txc)&&(!fm||String(t.date).slice(0,7)===fm);});if(!l.length)return '<div class="pane empty">'+(tx.length?"No entries match these filters.":"No entries yet. Use Add entry to record money in or out.")+'</div>';
+ var all=D.transactions.slice().sort(function(a,b){return a.date<b.date?1:(a.date>b.date?-1:b.id-a.id);});
+ var cm=TODAY.slice(0,7),fm=ui.f.finm==="all"?"all":(/^\d{4}-\d{2}$/.test(ui.f.finm||"")?ui.f.finm:cm),inM=function(t){return fm==="all"||String(t.date).slice(0,7)===fm;},tx=all.filter(inM),day=fm!=="all"&&ui.f.find&&ui.f.find.slice(0,7)===fm?ui.f.find:"";
+ var isIn=function(t){return t.type==="Inflow"||t.type==="Receivable";},isOut=function(t){return t.type==="Spend"||t.type==="Salary";},sum=function(l,f){return l.reduce(function(a,t){return a+f(t);},0);},amt=function(t){return +t.amount||0;};
+ var ins=tx.filter(isIn),cash=ins.filter(function(t){return t.mode==="Cash";}),onl=ins.filter(function(t){return t.mode==="Online";}),nom=ins.filter(function(t){return !t.mode;});
+ var cashA=sum(cash,amt),onB=sum(onl,amt),gst=sum(onl,txGst),onT=onB+gst,inT=sum(ins,txTotal),rec=sum(tx.filter(function(t){return t.type==="Inflow";}),txTotal),due=sum(tx.filter(function(t){return t.type==="Receivable";}),txTotal),out=sum(tx.filter(isOut),txTotal),spend=sum(tx.filter(function(t){return t.type==="Spend";}),txTotal),sal=sum(tx.filter(function(t){return t.type==="Salary";}),txTotal);
+ var lbl=fm==="all"?"All time":mlabel(fm),prev=fm==="all"?cm:shiftM(fm,-1),next=fm==="all"?cm:shiftM(fm,1);
+ var picker='<div class="tools finm" role="group" aria-label="Month"><button class="btn sm" data-act="fin-m" data-m="'+prev+'" id="fin-prev" aria-label="Previous month">‹</button><input type="month" id="fin-month" value="'+(fm==="all"?cm:fm)+'" aria-label="Choose month"><button class="btn sm" data-act="fin-m" data-m="'+next+'" id="fin-next" aria-label="Next month">›</button><button class="btn sm'+(fm==="all"?" primary":"")+'" data-act="fin-m" data-m="'+(fm==="all"?cm:"all")+'" id="fin-all">'+(fm==="all"?"This month":"All time")+'</button></div>';
+ var cal="";if(fm!=="all"){var ds=monthDays(fm),pad=new Date(fm+"-01T00:00:00").getDay(),byD={};tx.forEach(function(t){var k=String(t.date);(byD[k]=byD[k]||{i:0,o:0,n:0});if(isIn(t))byD[k].i+=txTotal(t);else byD[k].o+=txTotal(t);byD[k].n++;});
+  cal='<div class="fcal pane"><div class="fh">S</div><div class="fh">M</div><div class="fh">T</div><div class="fh">W</div><div class="fh">T</div><div class="fh">F</div><div class="fh">S</div>'+new Array(pad+1).join('<div></div>')+ds.map(function(d){var x=byD[d];return '<button class="fd'+(x?" has":"")+(d===day?" on":"")+(d===TODAY?" now":"")+'" data-act="fin-d" data-d="'+d+'" id="fd-'+d+'"'+(x?' title="'+fd(d)+': in '+inr(x.i)+', out '+inr(x.o)+'"':' title="'+fd(d)+'"')+'><span class="dn">'+(+d.slice(8))+'</span>'+(x&&x.i?'<span class="in">+'+short(x.i)+'</span>':'')+(x&&x.o?'<span class="out">−'+short(x.o)+'</span>':'')+'</button>';}).join("")+'</div>';}
+ var l=tx.filter(function(t){return (!ui.f.txc||t.type===ui.f.txc)&&(!day||String(t.date)===day);});
+ return head("Management workspace / Financials","Financials","Payments, receivables, site spend and payroll.",'<div class="tools">'+picker+btn("new-entry","Add entry","primary","plus")+'</div>')+
+ '<h2 class="fin-h">Money in · '+lbl+'</h2><div class="kpis">'+kpi("Cash",inr(cashA),cash.length+" entr"+(cash.length===1?"y":"ies")+" · no GST")+kpi("Online before GST",inr(onB),onl.length+" entr"+(onl.length===1?"y":"ies"))+kpi("GST",inr(gst),onB?"On online payments":"No online entries")+kpi("Online with GST",inr(onT),"Before GST + GST")+kpi("Total in",inr(inT),"Cash + online with GST"+(nom.length?" · "+nom.length+" without a mode":""))+'</div>'+
+ '<h2 class="fin-h">Inflow and outflow · '+lbl+'</h2><div class="kpis">'+kpi("Received",inr(rec),"Inflow entries")+kpi("To come",inr(due),"Receivable entries")+kpi("Outflow",inr(out),"Spend "+inr(spend)+" · salaries "+inr(sal))+kpi("Net",(inT-out<0?"−":"")+inr(Math.abs(inT-out)),"Total in minus outflow")+'</div>'+
+ (cal?panel("Calendar",day?"Showing "+fd(day)+". Tap it again to see the whole month.":"Tap a day to see its entries. Green is money in, red is money out.","",cal):"")+
+ panel("Account activity",(day?fd(day):lbl)+" · "+l.length+" entr"+(l.length===1?"y":"ies")+(tx.length?". Tap an entry to change it or delete it.":""),'<select id="pf-txc" data-filter="txc" aria-label="Category"><option value="">All categories</option>'+["Inflow","Receivable","Spend","Salary"].map(function(c){return '<option'+(ui.f.txc===c?" selected":"")+'>'+c+'</option>';}).join("")+'</select>'+copyBtn("transactions"),
+  (function(){if(!l.length)return '<div class="pane empty">'+(all.length?"No entries for "+(day?fd(day):lbl)+(ui.f.txc?" in "+ui.f.txc:"")+".":"No entries yet. Use Add entry to record money in or out.")+'</div>';
    var tot=l.reduce(function(a,t){return a+txTotal(t);},0),tg=l.reduce(function(a,t){return a+txGst(t);},0);
-   return '<div class="txl pane">'+l.map(function(t){var g=txGst(t);return '<button class="tx" data-act="edit-entry" data-id="'+t.id+'" id="tx-'+t.id+'"><span class="txn"><strong>'+esc(t.name)+'</strong>'+pill(t.type)+(t.mode?'<span class="pill '+(t.mode==="Cash"?"mute":"sky")+'">'+esc(t.mode)+'</span>':'')+'</span><span class="txa">'+inr(txTotal(t))+'</span><span class="txm">'+esc(t.project?pname(t.project):"No project")+' · '+fd(t.date)+(g?' · '+inr(+t.amount)+' + GST '+(+t.gst)+'% '+inr(g):t.mode==="Cash"?' · no GST':'')+'</span><span class="txe">'+ic("edit",14)+'Edit</span></button>';}).join("")+
+   return '<div class="txl pane">'+l.map(function(t){var g=txGst(t);return '<button class="tx" data-act="edit-entry" data-id="'+t.id+'" id="tx-'+t.id+'"><span class="txn"><strong>'+esc(t.name)+'</strong>'+pill(t.type)+(t.mode?'<span class="pill '+(t.mode==="Cash"?"mute":"sky")+'">'+esc(t.mode)+'</span>':'')+'</span><span class="txa">'+(isOut(t)?'<span style="color:var(--coral,#b5462f)">−'+inr(txTotal(t))+'</span>':inr(txTotal(t)))+'</span><span class="txm">'+esc(t.project?pname(t.project):"No project")+' · '+fd(t.date)+(g?' · '+inr(+t.amount)+' + GST '+(+t.gst)+'% '+inr(g):t.mode==="Cash"?' · no GST':'')+'</span><span class="txe">'+ic("edit",14)+'Edit</span></button>';}).join("")+
    (ui.f.txc?'<div class="tx" style="cursor:default"><span class="txn"><strong>Total '+esc(ui.f.txc.toLowerCase())+'</strong><span class="sub">'+l.length+' entr'+(l.length===1?'y':'ies')+(tg?' · GST '+inr(tg):'')+'</span></span><span class="txa">'+inr(tot)+'</span></div>':'')+'</div>';})());
 };
+function shiftM(ym,n){var y=+ym.slice(0,4),m=+ym.slice(5,7)-1+n;y+=Math.floor(m/12);m=((m%12)+12)%12;return y+"-"+pad2(m+1);}
+function short(n){n=Math.round(n);return n>=1e7?(n/1e7).toFixed(n>=1e8?0:1).replace(/\.0$/,"")+"Cr":n>=1e5?(n/1e5).toFixed(n>=1e6?0:1).replace(/\.0$/,"")+"L":n>=1e3?Math.round(n/1e3)+"k":String(n);}
 V.commercial=function(){
  var t=ui.tab.com||"boq",boq=inScope(D.boq),ord=inScope(D.orders),ch=inScope(D.changes),body;
  var cv=boq.reduce(function(s,b){return s+b.qty*b.rate;},0),mv=boq.reduce(function(s,b){return s+b.done*b.rate;},0),ov=ord.reduce(function(s,o){return s+o.qty*o.rate;},0),ac=ch.filter(function(c){return c.status==="Approved";}).reduce(function(s,c){return s+ +c.amount;},0);
@@ -893,6 +911,8 @@ var A={
  "edit-entry":function(d){var t=D.transactions.find(function(x){return x.id==d.id;});if(!t)return;var po=[["0","No project"]].concat(popts());if(t.project&&!po.some(function(o){return o[0]==t.project;}))po.push([String(t.project),pname(t.project)]);
   form("Edit entry",'Change any detail and save. <button type="button" class="btn sm no" data-act="del-entry" data-id="'+t.id+'" id="del-entry">'+ic("trash",14)+'Delete entry</button>',txFields(t),
    function(v){txApply(t,v);toast("Entry updated");},"Save changes");txWire();},
+ "fin-m":function(d){ui.f.finm=d.m;ui.f.find="";render();},
+ "fin-d":function(d){ui.f.find=ui.f.find===d.d?"":d.d;render();},
  "del-entry":function(d){var t=D.transactions.find(function(x){return x.id==d.id;});if(!t)return;info("Delete entry",'<div><h2>Delete this entry?</h2><p class="sub" style="margin:4px 0 0"><strong>'+esc(t.name)+'</strong> · '+esc(t.type)+' · '+inr(txTotal(t))+' · '+fd(t.date)+'. This can’t be undone.</p></div><div class="acts" style="display:flex;justify-content:flex-end;gap:8px"><button class="btn" data-act="edit-entry" data-id="'+t.id+'" id="del-no">Keep it</button><button class="btn primary no" data-act="del-entry-yes" data-id="'+t.id+'" id="del-yes">Delete</button></div>');},
  "del-entry-yes":function(d){var t=D.transactions.find(function(x){return x.id==d.id;});D.transactions=D.transactions.filter(function(x){return x.id!=d.id;});save();render();toast((t?t.name:"Entry")+" deleted");},
  "new-boq":function(){boqForm();},"edit-boq":function(d){boqForm(D.boq.find(function(b){return b.id==d.id;}));},
@@ -1212,6 +1232,7 @@ document.addEventListener("change",function(e){var t=e.target;
  else if(t.id==="att-file"){handleAttFile(t);}
  else if(t.id==="doc-file"){handleDocFiles(t);}
  else if(t.id==="doc-type"){ui.docType=t.value;}
+ else if(t.id==="fin-month"){if(/^\d{4}-\d{2}$/.test(t.value)){ui.f.finm=t.value;ui.f.find="";render();}}
  else if(t.id==="pay-basis"){D.payrule=D.payrule||{};D.payrule.basis=t.value;D.payrule.v2=1;save();render();toast("Salary basis: "+BASIS[t.value]);}
  else if(t.id==="rng-preset"){ui.rng={preset:t.value};render();}
  else if(t.id==="rng-from"||t.id==="rng-to"){var f=document.getElementById("rng-from"),g=document.getElementById("rng-to");ui.rng={preset:"custom",from:f.value,to:g.value};render();}
