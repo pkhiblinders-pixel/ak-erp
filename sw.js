@@ -1,7 +1,7 @@
-// Ak's ERP service worker. Build b8ad5852a6.
+// Ak's ERP service worker. Build e4df016551.
 // Always goes to the network first and skips the browser's HTTP cache, so a new upload reaches phones straight away.
 // The cached copy is only used when the phone is offline.
-var CACHE = "akerp-b8ad5852a6";
+var CACHE = "akerp-e4df016551";
 var SHELL = ["./", "index.html", "sp.js", "msal-browser.min.js", "manifest.webmanifest", "icon-192.png"];
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) {
